@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Geo Scores Autofill
 // @namespace    jago/geo-autofill
-// @version      0.16.0
-// @description  Brücke fürs Geo-Scores-Formular: holt auf Klick des Zauberstabs die heutigen Ergebnisse aus dem eingeloggten geotrivia.com-Account (GeoRankle Welt + Europa, Geoconnections, GeoDecide, GeoPaint, GeoSize, GeoRoute, GeoMoment, Geodle), das Reborder-Ergebnis aus dem eingeloggten reborder.app-Account, die Globle-Statistik (öffentliche Account-API) sowie die lokalen Spielstände von Flagle, Flagpie, Mapster, Travle und Geozee und reicht sie ans Formular durch. Läuft im Apps-Script-Sandbox-iframe (googleusercontent.com) und als Spielstand-Sammler auf den Spiel-Domains.
+// @version      0.17.0
+// @description  Brücke fürs Geo-Scores-Formular: holt auf Klick des Zauberstabs die heutigen Ergebnisse aus dem eingeloggten geotrivia.com-Account (GeoRankle Welt + Europa, Geoconnections, GeoDecide, GeoPaint, GeoSize, GeoRoute, GeoMoment, Geodle), die Globle-Statistik (öffentliche Account-API) sowie die lokalen Spielstände von Flagle, Flagpie, Mapster, Travle, Geozee und Reborder und reicht sie ans Formular durch. Läuft im Apps-Script-Sandbox-iframe (googleusercontent.com) und als Spielstand-Sammler auf den Spiel-Domains.
 // @author       jago/claude
 // @license      MIT
 // @homepageURL  https://github.com/jagodzinska/geoscores-autofill
@@ -17,12 +17,12 @@
 // @match        https://mapster.teuteuf.fr/*
 // @match        https://travle.earth/*
 // @match        https://geozee.earth/*
+// @match        https://reborder.app/*
 // @grant        GM_xmlhttpRequest
 // @grant        GM_setValue
 // @grant        GM_getValue
 // @connect      geotrivia.com
 // @connect      globle-game.com
-// @connect      reborder.app
 // ==/UserScript==
 
 (function () {
@@ -368,56 +368,48 @@
     });
   }
 
-  // ---- Reborder (reborder.app): Account-API ----
-  // GET /api/daily-results?date=JJJJ-MM-TT liefert mit Login-Cookie
-  // {record: {date, challengeNumber, results: [{pairId, score}, …]}, …};
-  // ohne Login 401. Das Tagesdatum ist auf der Seite das lokale Datum des
-  // Browsers – hier also Berlin. Gesamtpunkte = Summe der Rundenscores, so
-  // rechnet auch die Seite (4 Runden à 0–100). GM_xmlhttpRequest schickt die
-  // reborder.app-Cookies des Browsers mit. Löst immer auf, wie Globle.
+  // ---- Reborder (reborder.app): kein Account mehr, nur localStorage ----
+  // Seit Dezember 2026 hat Reborder keine Accounts und keine API mehr
+  // (/api/daily-results → 404). Die Ergebnisse stehen nur im localStorage
+  // der Spiel-Domain: reborder:daily-records:v1 = { "JJJJ-MM-TT": {date,
+  // challengeNumber, results: [{pairId, score}, …], …} }, Schlüssel ist das
+  // lokale Datum des Browsers. Gesichert wird wie bei Flagle/Mapster beim
+  // Laden und beim Verlassen der Seite. Wert = Summe der 4 Rundenscores
+  // (0–100 je Runde) – so rechnet auch die Seite.
   const REBORDER_RUNDEN = 4;
-  function reborderErgebnis(heute) {
-    return new Promise(function (resolve) {
-      GM_xmlhttpRequest({
-        method: 'GET',
-        url: 'https://reborder.app/api/daily-results?date=' + heute + '&timezone=Europe%2FBerlin',
-        timeout: 20000,
-        onload: function (resp) {
-          try {
-            if (resp.status === 401) {
-              resolve({ eintrag: null, fehler: 'Reborder: nicht eingeloggt (einmal auf reborder.app anmelden)' });
-              return;
-            }
-            if (resp.status === 404) {
-              resolve({ eintrag: null }); // heute noch nicht gespielt
-              return;
-            }
-            if (resp.status !== 200) {
-              resolve({ eintrag: null, fehler: 'Reborder: HTTP ' + resp.status });
-              return;
-            }
-            const rec = (JSON.parse(resp.responseText) || {}).record;
-            if (!rec) {
-              resolve({ eintrag: null }); // heute noch nicht gespielt
-              return;
-            }
-            const runden = rec.results;
-            if (rec.date !== heute || !Array.isArray(runden) || runden.length !== REBORDER_RUNDEN
-                || !runden.every(function (r) { return r && typeof r.score === 'number'; })) {
-              console.warn('[Reborder] null: Eintrag unerwartet (anderer Tag, unfertig oder Format geändert?)', rec);
-              resolve({ eintrag: null });
-              return;
-            }
-            const summe = runden.reduce(function (s, r) { return s + r.score; }, 0);
-            resolve({ eintrag: { wert: summe, runden: runden.map(function (r) { return r.score; }), nummer: rec.challengeNumber } });
-          } catch (e) {
-            resolve({ eintrag: null, fehler: 'Reborder: ' + String(e) });
-          }
-        },
-        onerror: function () { resolve({ eintrag: null, fehler: 'Reborder: Netzwerkfehler' }); },
-        ontimeout: function () { resolve({ eintrag: null, fehler: 'Reborder: Zeitüberschreitung' }); },
-      });
+  if (location.hostname === 'reborder.app') {
+    const sichern = function () {
+      try {
+        const alle = JSON.parse(localStorage.getItem('reborder:daily-records:v1') || 'null');
+        const heute = heuteBerlin();
+        const rec = alle && alle[heute];
+        const runden = rec && rec.results;
+        if (rec && rec.date === heute && Array.isArray(runden) && runden.length === REBORDER_RUNDEN
+            && runden.every(function (r) { return r && typeof r.score === 'number'; })) {
+          GM_setValue('reborder', {
+            tag: heute,
+            wert: runden.reduce(function (s, r) { return s + r.score; }, 0),
+            runden: runden.map(function (r) { return r.score; }),
+            nummer: rec.challengeNumber,
+            stand: Date.now(),
+          });
+        }
+      } catch (e) { /* defekter Eintrag – nächstes Ereignis versucht es erneut */ }
+    };
+    sichern();
+    window.addEventListener('blur', sichern);
+    window.addEventListener('pagehide', sichern);
+    document.addEventListener('visibilitychange', function () {
+      if (document.visibilityState === 'hidden') sichern();
     });
+    return;
+  }
+
+  // Reborder: gesicherten Schnappschuss nur verwenden, wenn er von heute ist
+  function reborderErgebnis(heute) {
+    const s = GM_getValue('reborder', null);
+    if (!s || s.tag !== heute) return null;
+    return { wert: s.wert, runden: s.runden, nummer: s.nummer };
   }
 
   // Flagle zählt Tage durch: 2026-07-19 = Tag 1587 (Anker, per Dump belegt)
@@ -666,7 +658,7 @@
       travle: travleErgebnis(heute),
       geozee: geozeeErgebnis(heute),
       globle: null,
-      reborder: null,
+      reborder: reborderErgebnis(heute),
     };
     const fehler = [];
 
@@ -680,10 +672,6 @@
     });
     aufgaben.push(globleErgebnis(heute, formularEmail).then(function (res) {
       daten.globle = res.eintrag;
-      if (res.fehler) fehler.push(res.fehler);
-    }));
-    aufgaben.push(reborderErgebnis(heute).then(function (res) {
-      daten.reborder = res.eintrag;
       if (res.fehler) fehler.push(res.fehler);
     }));
     await Promise.all(aufgaben);

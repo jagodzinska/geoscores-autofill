@@ -98,13 +98,15 @@ auch wenn dort nicht gespielt wurde.
    heutigen Berlin-Tag → letzter Eintrag von `stats.usedGuesses` = Versuche;
    sonst leer (heute noch nicht gelöst).
 
-   **Reborder** (reborder.app, Account-Login): `GET
-   /api/daily-results?date=<JJJJ-MM-TT>` mit den Browser-Cookies (wie die
-   geotrivia-Abrufe) liefert `{record: {date, challengeNumber, results:
-   [{pairId, score}]}}`; ohne Login 401. Wert = Summe der 4 Rundenscores
-   (0–100 je Runde, also 0–400) – genau so rechnet die Seite selbst. Das
-   Tagesdatum ist bei Reborder das lokale Browserdatum (hier Berlin). Kein
-   `record`, anderer Tag oder ≠ 4 Runden → leer.
+   **Reborder** (reborder.app) hat seit Dezember 2026 keinen Account mehr
+   (die frühere `/api/daily-results` liefert 404). Wie bei Flagle läuft das
+   Skript auf der Spiel-Domain und sichert aus
+   `localStorage["reborder:daily-records:v1"]` (`{ "JJJJ-MM-TT": {date,
+   challengeNumber, results: [{pairId, score}]} }`) den heutigen Eintrag.
+   Wert = Summe der 4 Rundenscores (0–100 je Runde, also 0–400), so rechnet
+   auch die Seite. Schlüssel ist das lokale Browserdatum (hier Berlin).
+   Funktioniert nur im Browser, in dem gespielt wurde; anderer Tag oder
+   ≠ 4 Runden → leer.
 
 3. Handshake: Das Userscript bestätigt den Empfang sofort (`…-empfangen`
    bzw. `{geoscores:"empfangen"}`), noch vor dem Datenabruf – so
